@@ -3,15 +3,21 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from ChromaDB.db import collection 
+from ChromaDB.db import collection
+import random
 
+def retrieve_for_quiz(document_id: str) -> list[str]:
 
-def retrieve(query: str, document_id: str):
-
-    result = collection.query(
-        query_texts=[query],
-        n_results=3,
-        where={"document_id": document_id} # i use here bec it will search the from given pdf not every pdf 
+    result = collection.get(
+        where={"document_id": document_id}
     )
 
-    return result["documents"][0]
+    chunks = result["documents"] or []
+
+    if not chunks:
+        return []
+
+    return random.sample(
+        chunks,
+        min(3, len(chunks))
+    )
