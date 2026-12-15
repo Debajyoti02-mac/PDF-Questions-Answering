@@ -177,7 +177,7 @@ Install requests in the Django environment:
 pip install requests
 ```
 
-Example server-side integration helpers:
+Example server-side integration helpers: 
 
 ```python
 import requests
