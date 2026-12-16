@@ -11,7 +11,10 @@ app = FastAPI(title="PDF AI Quiz System")
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:3000"],
+    allow_origins=[
+        "http://localhost:3000",
+        "https://debajyoti02-mac.github.io"
+    ],
     allow_methods=["*"],
     allow_headers=["*"],
 )
