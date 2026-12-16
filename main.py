@@ -5,11 +5,16 @@ from Document.ingestion import load_pdf
 from Document.chunking import chunk_spliter
 from Document.storage import store_documents
 from Document.quiz import start_quiz, quiz_chat
-
+from fastapi.middleware.cors import CORSMiddleware
 
 app = FastAPI(title="PDF AI Quiz System")
 
-
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["http://localhost:3000"],
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 # Request models
 class QuizRequest(BaseModel):
     document_id: str
