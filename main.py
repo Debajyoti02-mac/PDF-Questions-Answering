@@ -1,23 +1,23 @@
+from pathlib import Path
 from fastapi import FastAPI, UploadFile, File, HTTPException
+from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
 from Document.ingestion import load_pdf
 from Document.chunking import chunk_spliter
 from Document.storage import store_documents
 from Document.quiz import start_quiz, quiz_chat
-from fastapi.middleware.cors import CORSMiddleware
+
 
 app = FastAPI(title="PDF AI Quiz System")
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=[
-        "http://localhost:3000",
-        "https://debajyoti02-mac.github.io"
-    ],
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+
+# Front page
+@app.get("/", include_in_schema=False)
+def home():
+    return FileResponse(Path(__file__).parent / "static" / "index.html")
+
+
 # Request models
 class QuizRequest(BaseModel):
     document_id: str

@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PDF AI Quiz</title>
+<meta name="description" content="Upload a PDF and get quizzed on it. AI-generated questions with scored feedback.">
+<style>
+:root{--bg:#0d1117;--card:#161b22;--line:#30363d;--text:#e6edf3;--mute:#8b949e;--accent:#3fb950;--accent2:#58a6ff;--bad:#f85149}
+@media (prefers-color-scheme:light){:root{--bg:#f6f8fa;--card:#fff;--line:#d0d7de;--text:#1f2328;--mute:#656d76;--accent:#1a7f37;--accent2:#0969da;--bad:#cf222e}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.6 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;min-height:100vh}
+main{max-width:720px;margin:0 auto;padding:48px 20px 80px}
+header{text-align:center;margin-bottom:32px}
+h1{font:700 2rem/1.2 ui-monospace,SFMono-Regular,Menlo,monospace;margin:0 0 8px}
+h1 span{color:var(--accent)}
+header p{color:var(--mute);margin:0}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:24px;margin-bottom:16px}
+.drop{border:2px dashed var(--line);border-radius:12px;padding:40px 20px;text-align:center;cursor:pointer;transition:.15s}
+.drop:hover,.drop.over{border-color:var(--accent);background:rgba(63,185,80,.06)}
+.drop b{display:block;margin-bottom:4px}
+.drop *{pointer-events:none}
+.drop small{color:var(--mute)}
+input[type=file]{display:none}
+.label{font:600 .75rem ui-monospace,monospace;letter-spacing:.08em;text-transform:uppercase;color:var(--accent2);margin-bottom:8px}
+.q{font-size:1.15rem;font-weight:600;margin:0}
+textarea{width:100%;min-height:120px;resize:vertical;margin-top:16px;padding:12px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--text);font:inherit}
+textarea:focus{outline:2px solid var(--accent2);border-color:transparent}
+.row{display:flex;gap:10px;margin-top:14px;flex-wrap:wrap}
+button{font:600 .95rem/1 inherit;padding:10px 18px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--text);cursor:pointer}
+button:hover:not(:disabled){border-color:var(--mute)}
+button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+button:disabled{opacity:.5;cursor:not-allowed}
+.eval{white-space:pre-wrap}
+.eval strong{color:var(--accent)}
+.eval ul{margin:6px 0;padding-left:22px}
+.status{color:var(--mute);font-size:.9rem;display:flex;align-items:center;gap:10px}
+.spin{width:16px;height:16px;border:2px solid var(--line);border-top-color:var(--accent);border-radius:50%;animation:s .7s linear infinite}
+@keyframes s{to{transform:rotate(360deg)}}
+.err{color:var(--bad);margin-top:12px}
+.meta{display:flex;justify-content:space-between;color:var(--mute);font-size:.85rem;margin-bottom:16px;gap:8px;flex-wrap:wrap}
+.hidden{display:none}
+footer{text-align:center;color:var(--mute);font-size:.8rem;margin-top:32px}
+</style>
+</head>
+<body>
+<main>
+<header>
+  <h1>&gt; pdf<span>_</span>quiz</h1>
+  <p>Upload a PDF. Get questioned on it. Receive a scored evaluation.</p>
+</header>
+
+<section id="upload" class="card">
+  <div class="drop" id="drop" role="button" tabindex="0">
+    <b>Drop a PDF here or click to browse</b>
+    <small>Text-based PDFs only</small>
+    </div>
+  <input type="file" id="file" accept="application/pdf">
+  <div id="upStatus" class="status hidden" style="margin-top:16px"></div>
+  <div id="upErr" class="err hidden"></div>
+</section>
+
+<section id="quiz" class="hidden">
+  <div class="meta"><span id="fname"></span><span id="count">Answered: 0</span></div>
+
+  <div class="card">
+    <div class="label">Question</div>
+    <p class="q" id="question"></p>
+    <textarea id="answer" placeholder="Type your answer..."></textarea>
+    <div class="row">
+      <button class="primary" id="submit">Submit answer</button>
+      <button id="skip">Skip</button>
+      <button id="end">End quiz</button>
+    </div>
+    <div id="qStatus" class="status hidden" style="margin-top:14px"></div>
+    <div id="qErr" class="err hidden"></div>
+  </div>
+
+  <div class="card hidden" id="evalCard">
+    <div class="label">Evaluation</div>
+    <div class="eval" id="evaluation"></div>
+    <div class="row"><button class="primary" id="next">Next question</button></div>
+    <div id="eStatus" class="status hidden" style="margin-top:14px"></div>
+    <div id="eErr" class="err hidden"></div>
+  </div>
+</section>
+
+<section id="done" class="card hidden" style="text-align:center">
+  <div class="label">Quiz complete</div>
+  <p id="summary" class="q"></p>
+  <div class="row" style="justify-content:center"><button class="primary" id="restart">Upload another PDF</button></div>
+</section>
+
+<footer>Powered by FastAPI, ChromaDB and Groq</footer>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+let sessionId = null, answered = false;
+
+function show(el, on = true){ $(el).classList.toggle('hidden', !on); }
+function busy(id, msg){ const e = $(id); if(msg){ e.innerHTML = '<div class="spin"></div><span></span>'; e.lastChild.textContent = msg; show(id); } else show(id, false); }
+function err(id, msg){ $(id).textContent = msg || ''; show(id, !!msg); }
+
+// Minimal, XSS-safe markdown (bold, bullets, line breaks)
+function md(s){
+  const esc = s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+  const lines = esc.split('\n'); let out = '', list = false;
+  for(const l of lines){
+    const m = l.match(/^\s*[-*]\s+(.*)/);
+    if(m){ if(!list){ out += '<ul>'; list = true; } out += '<li>' + m[1] + '</li>'; }
+    else { if(list){ out += '</ul>'; list = false; } out += l + '\n'; }
+  }
+  if(list) out += '</ul>';
+  return out.replace(/\*\*(.+?)\*\*/g,'<strong>$1</strong>').replace(/^#{1,6}\s*(.+)$/gm,'<strong>$1</strong>');
+}
+
+async function api(path, opts){
+  const r = await fetch(path, opts);
+  let data = {};
+  try { data = await r.json(); } catch(_) {}
+  if(!r.ok) throw new Error(data.detail || 'Server error (' + r.status + '). Check the terminal logs.');
+  return data;
+}
+const post = (path, body) => api(path, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
+
+async function handleFile(file){
+  err('upErr');
+  if(!file || !file.name.toLowerCase().endsWith('.pdf')){ return err('upErr','Please choose a PDF file.'); }
+  busy('upStatus','Reading and indexing your PDF...');
+  try{
+    const fd = new FormData(); fd.append('file', file);
+    const up = await api('/upload', {method:'POST', body:fd});
+    busy('upStatus','Generating your first question...');
+    const q = await post('/start-quiz', {document_id: up.document_id});
+    sessionId = q.session_id; answered = false;
+    $('fname').textContent = up.filename + ' · ' + up.total_chunks + ' chunks';
+    $('count').textContent = 'Answered: 0';
+    setQuestion(q.question);
+    show('upload', false); show('quiz');
+  }catch(e){ err('upErr', e.message); }
+  busy('upStatus');
+}
+
+function setQuestion(q){
+  $('question').textContent = q;
+  $('answer').value = ''; $('answer').disabled = false;
+  $('submit').disabled = false; answered = false;
+  show('evalCard', false); err('qErr');
+}
+
+let total = 0;
+const both = (fn, a, b, msg) => { fn(a, msg); fn(b, msg); };
+async function send(message){
+  both(err, 'qErr', 'eErr');
+  const btns = ['submit','skip','end','next'].map($);
+  btns.forEach(b => b.disabled = true);
+  both(busy, 'qStatus', 'eStatus', message === 'next' || message === 'skip' ? 'Generating question...' : 'Evaluating...');
+  try{
+    const r = await post('/chat', {session_id: sessionId, message});
+    if(r.status === 'question'){ setQuestion(r.question); window.scrollTo({top:0, behavior:'smooth'}); }
+    else if(r.status === 'evaluated'){
+      total++; $('count').textContent = 'Answered: ' + total;
+      $('evaluation').innerHTML = md(r.evaluation);
+      show('evalCard'); answered = true;
+      $('answer').disabled = true; $('submit').disabled = true;
+      $('evalCard').scrollIntoView({behavior:'smooth', block:'nearest'});
+    }
+    else if(r.status === 'ended'){
+      $('summary').textContent = 'You answered ' + r.total_answered + ' question' + (r.total_answered === 1 ? '' : 's') + '.';
+      show('quiz', false); show('done'); sessionId = null; total = 0;
+    }
+    else if(r.status === 'waiting'){ both(err, 'qErr', 'eErr', r.message); }
+  }catch(e){ both(err, 'qErr', 'eErr', e.message); }
+  both(busy, 'qStatus', 'eStatus');
+  if(sessionId){ $('skip').disabled = false; $('end').disabled = false; $('next').disabled = false; $('submit').disabled = answered; }
+}
+
+$('file').addEventListener('change', e => { handleFile(e.target.files[0]); e.target.value = ''; });
+const drop = $('drop');
+// Stop the browser from opening the PDF if it is dropped outside the box
+['dragover','drop'].forEach(t => window.addEventListener(t, e => e.preventDefault()));
+drop.addEventListener('click', () => $('file').click());
+drop.addEventListener('keydown', e => { if(e.key === 'Enter' || e.key === ' '){ e.preventDefault(); $('file').click(); } });
+['dragenter','dragover'].forEach(t => drop.addEventListener(t, e => { e.preventDefault(); drop.classList.add('over'); }));
+drop.addEventListener('dragleave', e => { if(!drop.contains(e.relatedTarget)) drop.classList.remove('over'); });
+drop.addEventListener('drop', e => {
+  e.preventDefault(); drop.classList.remove('over');
+  handleFile(e.dataTransfer.files[0]);
+});
+
+$('submit').onclick = () => { const v = $('answer').value.trim(); if(!v) return err('qErr','Write an answer first.'); send(v); };
+$('skip').onclick = () => send('skip');
+$('next').onclick = () => send('next');
+$('end').onclick = () => send('exit');
+$('restart').onclick = () => { show('done', false); show('upload'); $('file').value = ''; };
+$('answer').addEventListener('keydown', e => { if(e.key === 'Enter' && (e.ctrlKey || e.metaKey)) $('submit').click(); });
+</script>
+</body>
+</html>
